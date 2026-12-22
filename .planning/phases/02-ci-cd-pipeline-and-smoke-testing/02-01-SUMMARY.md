@@ -25,7 +25,7 @@ key-files:
   modified: []
 
 key-decisions:
-  - "OIDC assumes existing mythicc123 IAM role -- role ARN constructed dynamically as arn:aws:iam::255445075474:role/mythicc123 (role must pre-exist)"
+  - "OIDC assumes existing mythicc123 IAM role -- role ARN constructed dynamically as arn:aws:iam::<ACCOUNT_ID>:role/mythicc123 (role must pre-exist)"
   - "Digest-pinned image via docker manifest inspect instead of :latest tag for reproducible deployments"
   - "SSH deploy via appleboy/ssh-action inline script instead of separate deploy script file"
   - "Cross-test data shared via module-level _test_response dict (pytest dependency ordering ensures test_ingest runs first, test_query_hybrid populates data for test_entity_in_response)"
@@ -74,7 +74,7 @@ Each task was committed atomically:
 
 ## Decisions Made
 
-- Used OIDC web-identity-token pattern for AWS authentication (mythicc123 role must pre-exist; role ARN constructed dynamically as arn:aws:iam::255445075474:role/mythicc123)
+- Used OIDC web-identity-token pattern for AWS authentication (mythicc123 role must pre-exist; role ARN constructed dynamically as arn:aws:iam::<ACCOUNT_ID>:role/mythicc123)
 - Digest-pinned Docker images via `docker manifest inspect` to ensure reproducible deployments
 - Inline SSH deploy script via appleboy/ssh-action rather than a separate deploy script file
 - Cross-test data shared via module-level `_test_response` dict; pytest runs tests alphabetically so test_ingest_document runs before test_ingestion_complete
@@ -85,13 +85,13 @@ None - plan executed exactly as written.
 
 ## Issues Encountered
 
-- AWS role `mythicc123` does not exist in the current account (verified via `aws iam get-role`). The workflow constructs the role ARN dynamically (arn:aws:iam::255445075474:role/mythicc123) so the role must be created separately before the workflow can run. This is expected per the plan's note that the role already exists -- it will need to be provisioned as part of Phase 1 infrastructure or separately.
+- AWS role `mythicc123` does not exist in the current account (verified via `aws iam get-role`). The workflow constructs the role ARN dynamically (arn:aws:iam::<ACCOUNT_ID>:role/mythicc123) so the role must be created separately before the workflow can run. This is expected per the plan's note that the role already exists -- it will need to be provisioned as part of Phase 1 infrastructure or separately.
 
 ## User Setup Required
 
 **Secrets must be configured in GitHub before the deploy workflow can run:**
 1. `EC2_SSH_KEY` -- Full PEM contents of the SSH key for ubuntu@54.253.108.90 (store as a multi-line GitHub Secret)
-2. OIDC role `mythicc123` must exist in AWS account 255445075474 with trust policy allowing GitHub Actions OIDC
+2. OIDC role `mythicc123` must exist in AWS account <ACCOUNT_ID> with trust policy allowing GitHub Actions OIDC
 
 **To trigger a deployment:**
 ```bash

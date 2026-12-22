@@ -85,7 +85,7 @@ Before deploying, ensure you have:
   aws ec2 create-key-pair --key-name ec2-static-site-key --query 'KeyMaterial' --output text > ~/.ssh/ec2-static-site-key.pem
   chmod 400 ~/.ssh/ec2-static-site-key.pem
   ```
-- **GitHub repository** with OIDC IAM role `mythicc123` already provisioned (details in `infrastructure/oidc.tf`). The role ARN is `arn:aws:iam::255445075474:role/mythicc123`
+- **GitHub repository** with OIDC IAM role `mythicc123` already provisioned (details in `infrastructure/oidc.tf`). The role ARN is `arn:aws:iam::<ACCOUNT_ID>:role/mythicc123`
 - **SSM Parameter Store secrets** configured before deployment (see below)
 
 ## SSM Parameter Store Setup
