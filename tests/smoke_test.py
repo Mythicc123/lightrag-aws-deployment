@@ -1,8 +1,12 @@
 """
 LightRAG E2E Smoke Tests
 
-Tests the full workflow against the production Elastic IP:
+Tests the full workflow against a running LightRAG server:
   ingest -> poll until complete -> query (hybrid mode) -> assert entity presence
+
+Set LIGHTRAG_URL to the server's address first. There is no default: the address
+is new after each terraform destroy and apply, and an old one can belong to someone
+else, who would then receive LIGHTRAG_API_KEY.
 
 Requirements: TEST-01 through TEST-05
 """
@@ -13,8 +17,13 @@ import json
 import requests
 import pytest
 
-# TEST-05: Target the Elastic IP on port 9621
-BASE_URL = "http://54.253.108.90:9621"
+# TEST-05: Target the running server on port 9621
+BASE_URL = os.environ.get("LIGHTRAG_URL", "").rstrip("/")
+if not BASE_URL:
+    pytest.exit(
+        "Set LIGHTRAG_URL to the running server, e.g. the endpoint_url from terraform output.",
+        returncode=2,
+    )
 API_KEY = os.environ.get("LIGHTRAG_API_KEY", "")
 HEADERS = {"x-api-key": API_KEY, "Content-Type": "application/json"}
 

@@ -68,7 +68,7 @@ This project deploys a production-ready LightRAG RAG pipeline on AWS EC2, with T
 |  |  KEY           |                                                  |
 |  +----------------+                                                  |
 |                                                                      |
-|  Elastic IP: 54.253.108.90  (static, survives stop/start)            |
+|  Elastic IP: set by Terraform, new after each destroy and apply      |
 +----------------------------------------------------------------------+
 ```
 
@@ -151,8 +151,8 @@ After `terraform apply` completes, Terraform will output:
 
 | Output | Description |
 |--------|-------------|
-| `elastic_ip` | Static public IP of the EC2 instance (54.253.108.90) |
-| `endpoint_url` | LightRAG API/WebUI endpoint (http://54.253.108.90:9621) |
+| `elastic_ip` | Public IP of the EC2 instance. It stays the same through a stop and start, and changes after a destroy and apply |
+| `endpoint_url` | LightRAG API/WebUI endpoint (`http://<elastic_ip>:9621`) |
 | `ssh_command` | Pre-formatted SSH command to connect to the instance |
 | `s3_bucket_name` | S3 bucket name for rag_storage persistence |
 | `iam_instance_profile` | IAM instance profile attached to the EC2 instance |
@@ -169,24 +169,30 @@ Key variables (override in `infrastructure/terraform.tfvars` or with `-var` flag
 
 ## Post-Deployment Verification
 
-After Terraform completes, verify the deployment:
+After Terraform completes, save the server's address from the `infrastructure/` directory. The commands below use it:
+
+```bash
+SERVER_IP=$(terraform output -raw elastic_ip)
+```
+
+Then verify the deployment:
 
 **1. Health check:**
 
 ```bash
-curl http://54.253.108.90:9621/health
+curl "http://${SERVER_IP}:9621/health"
 ```
 
 Expected response: `{"status": "ok"}` or similar HTTP 200.
 
 **2. LightRAG WebUI:**
 
-Open http://54.253.108.90:9621 in your browser. You should see the LightRAG WebUI. Authenticate with the `LIGHTRAG_API_KEY` you set in SSM.
+Open `http://<elastic_ip>:9621` in your browser. You should see the LightRAG WebUI. Authenticate with the `LIGHTRAG_API_KEY` you set in SSM.
 
 **3. Check Docker container status:**
 
 ```bash
-ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@54.253.108.90 "docker compose ps"
+ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@"${SERVER_IP}" "docker compose ps"
 ```
 
 Expected: `lightrag` container showing status `running` and healthy.
@@ -194,7 +200,7 @@ Expected: `lightrag` container showing status `running` and healthy.
 **4. Verify SSM secrets loaded:**
 
 ```bash
-ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@54.253.108.90 "cat /opt/lightrag/.env | grep -v KEY"
+ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@"${SERVER_IP}" "cat /opt/lightrag/.env | grep -v KEY"
 ```
 
 Expected: Should show `ANTHROPIC_API_KEY=`, `OPENAI_API_KEY=`, and `LIGHTRAG_API_KEY=` with values populated (not empty).
@@ -202,7 +208,13 @@ Expected: Should show `ANTHROPIC_API_KEY=`, `OPENAI_API_KEY=`, and `LIGHTRAG_API
 **5. Check S3 sync status:**
 
 ```bash
-ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@54.253.108.90 "cat /var/log/lightrag-bootstrap.log | tail -20"
+ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@"${SERVER_IP}" "cat /var/log/lightrag-bootstrap.log | tail -20"
+```
+
+**6. Run the smoke tests** (from the repo root, with `LIGHTRAG_API_KEY` set in your shell):
+
+```bash
+LIGHTRAG_URL="http://${SERVER_IP}:9621" pytest tests/smoke_test.py
 ```
 
 ## Cost Breakdown
@@ -229,9 +241,10 @@ The GitHub Actions deploy workflow (`.github/workflows/deploy.yml`) automates de
 
 1. **Trigger:** Workflow runs on git tags matching `v*` (e.g., `git tag v0.1.0 && git push --tags`)
 2. **Authentication:** Uses OpenID Connect (OIDC) to assume the `mythicc123` IAM role. No long-lived AWS credentials are stored in GitHub Secrets.
-3. **Image digest:** Fetches the current image digest from GHCR (`ghcr.io/hkuds/lightrag`) for reproducible, immutable deployments
-4. **SSH deploy:** Connects to the EC2 instance via `appleboy/ssh-action` using the SSH key from `EC2_SSH_KEY` GitHub Secret
-5. **Deployment steps:**
+3. **Server address:** Looks up the running server's address in AWS by its `lightrag-server` tag, and stops unless exactly one is running
+4. **Image digest:** Fetches the current image digest from GHCR (`ghcr.io/hkuds/lightrag`) for reproducible, immutable deployments
+5. **SSH deploy:** Connects to the EC2 instance via `appleboy/ssh-action` using the SSH key from `EC2_SSH_KEY` GitHub Secret
+6. **Deployment steps:**
    - Pulls latest code from the GitHub repository
    - Writes `docker-compose.override.yml` with the pinned image digest, 750m memory limit, and health check
    - Pulls the pinned image: `ghcr.io/hkuds/lightrag@<digest>`
@@ -261,9 +274,9 @@ A complete walkthrough demonstrating the full LightRAG workflow: ingest a docume
 ```bash
 #!/bin/bash
 # LightRAG Demo: ingest text -> poll -> query
-# Target: http://54.253.108.90:9621
+# Usage: export SERVER_IP and LIGHTRAG_API_KEY first
 
-ENDPOINT="http://54.253.108.90:9621"
+ENDPOINT="http://${SERVER_IP:?Set SERVER_IP to the elastic_ip from terraform output}:9621"
 API_KEY="${LIGHTRAG_API_KEY:-}"  # Set this env var or replace with your key
 HEADERS=(-H "x-api-key: ${API_KEY}" -H "Content-Type: application/json")
 
@@ -345,7 +358,7 @@ terraform destroy
 To manually sync before teardown:
 
 ```bash
-ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@54.253.108.90 "sudo /usr/local/bin/sync-rag-storage.sh"
+ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@"$(terraform output -raw elastic_ip)" "sudo /usr/local/bin/sync-rag-storage.sh"
 ```
 
 ## Configuration Reference
