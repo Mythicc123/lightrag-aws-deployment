@@ -191,10 +191,10 @@ Expected: `lightrag` container showing status `running` and healthy.
 **4. Verify SSM secrets loaded:**
 
 ```bash
-ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@"${SERVER_IP}" "cat /opt/lightrag/.env | grep -v KEY"
+ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@"${SERVER_IP}" "sudo grep -E '^[A-Z_]+=.' /opt/lightrag/.env | cut -d= -f1"
 ```
 
-Expected: Should show `OPENAI_API_KEY=` and `LIGHTRAG_API_KEY=` with values populated (not empty).
+This lists the settings that have a value, without printing the values. Expected: `OPENAI_API_KEY` and `LIGHTRAG_API_KEY` are both in the list.
 
 **5. Check S3 sync status:**
 
