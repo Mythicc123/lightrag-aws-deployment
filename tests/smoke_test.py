@@ -8,12 +8,16 @@ Set LIGHTRAG_URL to the server's address first. There is no default: the address
 is new after each terraform destroy and apply, and an old one can belong to someone
 else, who would then receive LIGHTRAG_API_KEY.
 
+Each run adds one short document to the server, so every run tests loading as well
+as answering.
+
 Requirements: TEST-01 through TEST-05
 """
 
 import os
 import time
 import json
+import uuid
 import requests
 import pytest
 
@@ -26,6 +30,9 @@ if not BASE_URL:
     )
 API_KEY = os.environ.get("LIGHTRAG_API_KEY", "")
 HEADERS = {"x-api-key": API_KEY, "Content-Type": "application/json"}
+
+# LightRAG skips a name or a text it already holds, so each run uses new ones
+RUN_ID = uuid.uuid4().hex[:12]
 
 # Module-level storage for cross-test data sharing
 _test_response = {}
@@ -40,33 +47,34 @@ def test_health_check():
 
 # TEST-01: Ingest a document about the Sydney Harbour Bridge
 def test_ingest_document():
-    """TEST-01: POST /documents/insert with sample text and return task_id."""
+    """TEST-01: POST /documents/text with sample text and keep the track_id."""
     payload = {
         "text": (
             "The Sydney Harbour Bridge is an iconic Australian landmark connecting "
             "the city of Sydney to the North Shore. It was opened in 1932 and spans "
             "504 metres across the harbour. The bridge is made of steel and features "
-            "a distinctive arch design."
-        )
+            f"a distinctive arch design. Smoke test run {RUN_ID}."
+        ),
+        "file_source": f"smoke-test-{RUN_ID}.txt",
     }
     resp = requests.post(
-        f"{BASE_URL}/documents/insert",
+        f"{BASE_URL}/documents/text",
         json=payload,
         headers=HEADERS,
         timeout=30,
     )
     assert resp.status_code == 200, f"Ingest failed: {resp.status_code} {resp.text}"
     data = resp.json()
-    # Capture task_id for use by the polling test
-    _test_response["task_id"] = data.get("task_id") or data.get("id") or data.get("data", {}).get("task_id")
-    assert _test_response["task_id"], f"No task_id in response: {data}"
+    # Capture track_id for use by the polling test
+    _test_response["track_id"] = data.get("track_id")
+    assert _test_response["track_id"], f"No track_id in response: {data}"
 
 
 # TEST-02: Poll until ingestion is complete (max 60s, every 5s)
 def test_ingestion_complete():
-    """TEST-02: Poll GET /documents/status until the ingestion task is complete."""
-    task_id = _test_response.get("task_id")
-    assert task_id, "task_id not found -- run test_ingest_document first"
+    """TEST-02: Poll GET /documents/track_status/{track_id} until the text is processed."""
+    track_id = _test_response.get("track_id")
+    assert track_id, "track_id not found -- run test_ingest_document first"
 
     max_wait = 60
     interval = 5
@@ -74,21 +82,19 @@ def test_ingestion_complete():
 
     while elapsed < max_wait:
         resp = requests.get(
-            f"{BASE_URL}/documents/status",
-            params={"task_id": task_id},
+            f"{BASE_URL}/documents/track_status/{track_id}",
             headers=HEADERS,
             timeout=30,
         )
         assert resp.status_code == 200, f"Status check failed: {resp.status_code} {resp.text}"
         data = resp.json()
 
-        # Check for completion indicators
-        status = str(data).lower()
-        if any(kw in status for kw in ("completed", "done", "success")):
-            # Also succeed if "pending" or "processing" are absent
-            if "pending" not in status and "processing" not in status:
-                print(f"[Poll] Ingestion complete after {elapsed}s")
-                return
+        # The list is empty until the server has queued the text
+        statuses = [str(doc["status"]).lower() for doc in data["documents"]]
+        assert "failed" not in statuses, f"Ingestion failed: {data}"
+        if statuses and all(status == "processed" for status in statuses):
+            print(f"[Poll] Ingestion complete after {elapsed}s")
+            return
 
         time.sleep(interval)
         elapsed += interval
