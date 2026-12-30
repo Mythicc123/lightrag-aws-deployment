@@ -62,9 +62,8 @@ This project deploys a production-ready LightRAG RAG pipeline on AWS EC2, with T
 |  |  Store          |              |  lightrag-graph-            |   |
 |  |                 |              |  storage-<ACCT_ID>         |   |
 |  |  /lightrag/    |              |                             |   |
-|  |  ANTHROPIC_API_|              |  rag_storage/               |   |
-|  |  OPENAI_API_KEY|              +-----------------------------+   |
-|  |  LIGHTRAG_API_ |                                                  |
+|  |  OPENAI_API_KEY|              |  rag_storage/               |   |
+|  |  LIGHTRAG_API_ |              +-----------------------------+   |
 |  |  KEY           |                                                  |
 |  +----------------+                                                  |
 |                                                                      |
@@ -93,21 +92,13 @@ Before deploying, ensure you have:
 Set up your API keys in AWS SSM Parameter Store before deploying the infrastructure. These parameters use the **Standard (free) tier**. The EC2 instance IAM role has `ssm:GetParameter` permissions scoped to `/lightrag/*` only.
 
 ```bash
-# Anthropic API key for LightRAG LLM queries (claude-sonnet-3-7)
-aws ssm put-parameter \
-  --name "/lightrag/ANTHROPIC_API_KEY" \
-  --value "sk-ant-..." \
-  --type SecureString \
-  --region ap-southeast-2 \
-  --description "Anthropic API key for LightRAG LLM queries (claude-sonnet-3-7)"
-
-# OpenAI API key for text-embedding-3-large embeddings
+# OpenAI API key for answers (gpt-6-luna) and embeddings (text-embedding-3-large)
 aws ssm put-parameter \
   --name "/lightrag/OPENAI_API_KEY" \
   --value "sk-..." \
   --type SecureString \
   --region ap-southeast-2 \
-  --description "OpenAI API key for text-embedding-3-large embeddings"
+  --description "OpenAI API key for LightRAG answers and embeddings"
 
 # LightRAG API key for authenticating requests to the WebUI and REST API
 aws ssm put-parameter \
@@ -203,7 +194,7 @@ Expected: `lightrag` container showing status `running` and healthy.
 ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@"${SERVER_IP}" "cat /opt/lightrag/.env | grep -v KEY"
 ```
 
-Expected: Should show `ANTHROPIC_API_KEY=`, `OPENAI_API_KEY=`, and `LIGHTRAG_API_KEY=` with values populated (not empty).
+Expected: Should show `OPENAI_API_KEY=` and `LIGHTRAG_API_KEY=` with values populated (not empty).
 
 **5. Check S3 sync status:**
 
@@ -224,7 +215,7 @@ LIGHTRAG_URL="http://${SERVER_IP}:9621" pytest tests/smoke_test.py
 | EC2 t3.micro | 750 hours, 20GB root EBS (gp3) | ~$7.50 USD |
 | Elastic IP | Attached to running instance | Free (~$3.60 if stopped) |
 | S3 Graph Storage | ~1GB/month (light usage) | ~$0.025 USD |
-| SSM Parameter Store | 3 parameters, Standard tier | Free |
+| SSM Parameter Store | 2 parameters, Standard tier | Free |
 | Data Transfer | Minimal for portfolio demo | ~$0-$1.00 USD |
 | **Total (running)** | | **~$7.50-10/month** |
 | **Total (at rest — destroyed)** | | **~$0.01/month (S3 tfstate only)** |
@@ -246,7 +237,7 @@ The GitHub Actions deploy workflow (`.github/workflows/deploy.yml`) automates de
 5. **SSH deploy:** Connects to the EC2 instance via `appleboy/ssh-action` using the SSH key from `EC2_SSH_KEY` GitHub Secret
 6. **Deployment steps:**
    - Pulls latest code from the GitHub repository
-   - Writes `docker-compose.override.yml` with the pinned image digest, 750m memory limit, and health check
+   - Writes `docker-compose.override.yml` with the pinned image digest, 750m memory limit, health check, and model settings
    - Pulls the pinned image: `ghcr.io/hkuds/lightrag@<digest>`
    - Restarts containers: `docker compose up -d`
    - Performs a health check against the `/health` endpoint
@@ -287,27 +278,28 @@ echo ""
 
 # Step 2: Ingest a document about Sydney
 echo "=== Ingesting Document ==="
-RESPONSE=$(curl -s -X POST "${ENDPOINT}/documents/insert" \
+RESPONSE=$(curl -s -X POST "${ENDPOINT}/documents/text" \
   "${HEADERS[@]}" \
   -d '{
-    "text": "The Sydney Harbour Bridge is an iconic Australian landmark connecting the city of Sydney to the North Shore. It was opened in 1932 and spans 504 metres across the harbour. The bridge is made of steel and features a distinctive arch design."
+    "text": "The Sydney Harbour Bridge is an iconic Australian landmark connecting the city of Sydney to the North Shore. It was opened in 1932 and spans 504 metres across the harbour. The bridge is made of steel and features a distinctive arch design.",
+    "file_source": "demo-harbour-bridge.txt"
   }')
 echo "$RESPONSE"
-TASK_ID=$(echo "$RESPONSE" | python3 -c "import sys,json; print(json.load(sys.stdin).get('task_id','') or json.load(sys.stdin).get('data',{}).get('task_id',''))" 2>/dev/null)
-echo "Task ID: ${TASK_ID}"
+# LightRAG refuses a name it already holds, so a second run prints a 409 message and no track ID
+TRACK_ID=$(echo "$RESPONSE" | python3 -c "import sys,json; print(json.load(sys.stdin).get('track_id',''))" 2>/dev/null)
+echo "Track ID: ${TRACK_ID}"
 
 # Step 3: Poll until ingestion completes (max 60 seconds)
 echo "=== Polling for Completion ==="
 for i in $(seq 1 12); do
+  [ -n "$TRACK_ID" ] || break
   sleep 5
-  STATUS=$(curl -s "${ENDPOINT}/documents/status?task_id=${TASK_ID}" "${HEADERS[@]}" | python3 -c "import sys,json; print(json.load(sys.stdin))" 2>/dev/null)
-  echo "Poll ${i}: ${STATUS}"
-  if echo "$STATUS" | grep -qiE "completed|done|success"; then
-    if ! echo "$STATUS" | grep -qiE "pending|processing"; then
-      echo "Ingestion complete!"
-      break
-    fi
-  fi
+  STATUS=$(curl -s "${ENDPOINT}/documents/track_status/${TRACK_ID}" "${HEADERS[@]}" | python3 -c "import sys,json; print(' '.join(d['status'].lower() for d in json.load(sys.stdin)['documents']))" 2>/dev/null)
+  echo "Poll ${i}: ${STATUS:-waiting}"
+  case "$STATUS" in
+    processed) echo "Ingestion complete!"; break ;;
+    failed) echo "Ingestion failed"; break ;;
+  esac
 done
 
 # Step 4: Query in hybrid mode
@@ -365,19 +357,27 @@ ssh -i ~/.ssh/ec2-static-site-key.pem ubuntu@"$(terraform output -raw elastic_ip
 
 ### LightRAG Environment Variables
 
-The following variables are loaded from SSM Parameter Store into `/opt/lightrag/.env` at boot:
+The boot script writes these to `/opt/lightrag/.env`, with the two keys from SSM Parameter Store:
 
 | Variable | Value | Description |
 |----------|-------|-------------|
-| `ANTHROPIC_API_KEY` | From SSM `/lightrag/ANTHROPIC_API_KEY` | Anthropic API key for LLM queries |
-| `OPENAI_API_KEY` | From SSM `/lightrag/OPENAI_API_KEY` | OpenAI API key for text embeddings |
+| `OPENAI_API_KEY` | From SSM `/lightrag/OPENAI_API_KEY` | OpenAI API key for answers and embeddings |
 | `LIGHTRAG_API_KEY` | From SSM `/lightrag/LIGHTRAG_API_KEY` | LightRAG API key for WebUI/REST authentication |
-| `MODEL` | `claude-sonnet-3-7-20250619` | Claude model for query operations |
-| `MODEL_LIST` | `claude-haiku-3-5-20250514` | Claude model for indexing operations |
-| `EMBEDDING_MODEL` | `text-embedding-3-large` | OpenAI embedding model |
-| `EMBEDDING_DIM` | `3072` | Embedding dimension (text-embedding-3-large) |
 | `HOST` | `0.0.0.0` | Host to bind the LightRAG server |
 | `PORT` | `9621` | Port for LightRAG API and WebUI |
+
+The model settings live in `docker-compose.override.yml` on the server. The boot script (`infrastructure/user_data.sh`) writes that file first, and each release (`.github/workflows/deploy.yml`) writes it again, so change both together:
+
+| Variable | Value | Description |
+|----------|-------|-------------|
+| `LLM_BINDING` | `openai` | Provider for answers and for reading documents |
+| `LLM_MODEL` | `gpt-6-luna` | OpenAI model that reads the documents and writes the answers |
+| `OPENAI_LLM_REASONING_EFFORT` | `low` | How long the model thinks. LightRAG recommends low; the model's default, medium, is slower and costs more |
+| `EMBEDDING_BINDING` | `openai` | Provider for embeddings |
+| `EMBEDDING_MODEL` | `text-embedding-3-large` | OpenAI embedding model. Changing it means loading every document again |
+| `EMBEDDING_DIM` | `3072` | Embedding dimension (text-embedding-3-large) |
+
+Don't set a temperature: OpenAI can refuse the request while the model's thinking is on.
 
 ### Terraform State
 

@@ -14,7 +14,7 @@ Deploy the HKUDS/LightRAG open-source RAG server to AWS EC2 as a production-read
 - **Single EC2**: No ASG or multi-instance for V1
 - **Tech stack locked**: Terraform HCL, AWS EC2, S3, IAM, SSM Parameter Store, Docker Compose, GitHub Actions, Playwright (Python)
 - **API-hosted embeddings only**: OpenAI text-embedding-3-large via API (no Ollama/nomic-embed-text local)
-- **LLM backend**: Anthropic Claude via ANTHROPIC_API_KEY from SSM
+- **LLM backend**: OpenAI `gpt-6-luna` via OPENAI_API_KEY from SSM
 <!-- GSD:project-end -->
 
 <!-- GSD:stack-start source:research/STACK.md -->
@@ -39,7 +39,6 @@ Deploy the HKUDS/LightRAG open-source RAG server to AWS EC2 as a production-read
 |------------|---------|---------|----------------|
 | AWS SSM Parameter Store | Standard tier | API keys and secrets at runtime | Locked by project spec. Free at standard tier. Values injected into .env via `aws ssm get-parameter --with-decryption` at instance boot. No secrets in Terraform state |
 | IAM instance role | N/A | EC2 runtime access to SSM and S3 | Scoped permissions: `ssm:GetParameter` for `/lightrag/*`, `s3:GetObject` and `s3:PutObject` for graph storage bucket only |
-- `/lightrag/ANTHROPIC_API_KEY` -- SecureString
 - `/lightrag/OPENAI_API_KEY` -- SecureString
 - `/lightrag/LIGHTRAG_API_KEY` -- SecureString
 ### Storage
@@ -74,8 +73,7 @@ Deploy the HKUDS/LightRAG open-source RAG server to AWS EC2 as a production-read
 ### LLM and Embedding Configuration
 | Component | Provider | Config Key | Notes |
 |-----------|----------|-----------|-------|
-| LLM (queries) | Anthropic Claude Sonnet | `ANTHROPIC_API_KEY` | Per project spec |
-| LLM (indexing) | Anthropic Claude Haiku | `ANTHROPIC_API_KEY` | Use `MODEL_LIST` env var to set per-task model |
+| LLM (queries and indexing) | OpenAI `gpt-6-luna`, reasoning effort `low` | `OPENAI_API_KEY` | Set in `infrastructure/user_data.sh` and again in `.github/workflows/deploy.yml`; keep the two the same |
 | Embeddings | OpenAI text-embedding-3-large | `OPENAI_API_KEY` | API-hosted, preserves t3.micro RAM (vs local Ollama) |
 | Auth | Built-in | `LIGHTRAG_API_KEY` | Per project spec |
 ## Installation
@@ -132,7 +130,7 @@ Deploy the HKUDS/LightRAG open-source RAG server to AWS EC2 as a production-read
 - Recommended path: Nginx on host (port 443) proxying to Docker port 9621
 - Add a swap file (already planned)
 - Offload embeddings to API-hosted model (already planned)
-- If LLM inference becomes the bottleneck: switch Haiku/Sonnet to API-only, do not run local LLM
+- If LLM inference becomes the bottleneck: keep the LLM API-only, do not run local LLM
 - If memory pressure persists: upgrade instance type (t3.small, t3.medium) -- exposed as Terraform variable per project spec
 - Single EC2 is intentional for cost per project spec
 - For multi-instance: would need a load balancer (AWS LB Controller or Nginx upstream), a task queue for ingestion (Celery + Redis), and shared storage (EFS instead of local S3 sync)

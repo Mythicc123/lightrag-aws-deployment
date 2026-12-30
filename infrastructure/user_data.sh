@@ -206,11 +206,14 @@ services:
       retries: 5
       start_period: 60s
     environment:
+      # Keep these the same as the block in .github/workflows/deploy.yml, which rewrites this file on each release.
       LLM_BINDING: "openai"
-      LLM_MODEL: "gpt-4o-mini"
+      LLM_MODEL: "gpt-6-luna"
       LLM_BINDING_HOST: "https://api.openai.com/v1"
       LLM_BINDING_API_KEY: "${OPENAI_API_KEY}"
-      MODEL_LIST: "gpt-4o-mini"
+      # gpt-6-luna thinks before it answers. "low" is what LightRAG recommends; its default, medium, is slower and costs more.
+      # Don't set a temperature: OpenAI can refuse the request while thinking is on.
+      OPENAI_LLM_REASONING_EFFORT: "low"
       EMBEDDING_BINDING: "openai"
       EMBEDDING_MODEL: "text-embedding-3-large"
       EMBEDDING_DIM: "3072"
